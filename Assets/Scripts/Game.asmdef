@@ -1,0 +1,11 @@
+{
+  "name": "Game",
+  "rootNamespace": "FiveInARow",
+  "references": [],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true
+}
