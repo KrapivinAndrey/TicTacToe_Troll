@@ -120,6 +120,16 @@ namespace FiveInARow
             return new Rect(x - cellSize / 2f + 1, y - cellSize / 2f + 1, cellSize - 2, cellSize - 2);
         }
 
+        public static Rect ClipCell(Rect viewport, Rect cell)
+        {
+            float left = Mathf.Max(viewport.xMin, cell.xMin);
+            float top = Mathf.Max(viewport.yMin, cell.yMin);
+            float right = Mathf.Min(viewport.xMax, cell.xMax);
+            float bottom = Mathf.Min(viewport.yMax, cell.yMax);
+            return right <= left || bottom <= top ? Rect.zero :
+                new Rect(left - viewport.xMin, top - viewport.yMin, right - left, bottom - top);
+        }
+
         private void OnGUI()
         {
             if (cachedWidth != Screen.width || cachedHeight != Screen.height)
@@ -181,6 +191,7 @@ namespace FiveInARow
             GUI.Label(new Rect(14, 47, w - 20, mobile ? 62 : 34),
                 $"Ход {game.Ply}/{rules.TurnLimit}   Падение: {(game.FallUnlocked ? "открыто" : "закрыто")}   Взрыв: {(game.BlastUnlocked ? "открыт" : "закрыт")}", small);
             GUI.color = new Color(0.14f, 0.19f, 0.25f); GUI.DrawTexture(boardRect, white);
+            GUI.BeginGroup(boardRect);
             int minX = Mathf.FloorToInt(centerX - boardRect.width / cellSize / 2f) - 1;
             int maxX = Mathf.CeilToInt(centerX + boardRect.width / cellSize / 2f) + 1;
             int minY = Mathf.Max(0, Mathf.FloorToInt(centerY - boardRect.height / cellSize / 2f) - 1);
@@ -191,7 +202,8 @@ namespace FiveInARow
             for (int y = minY; y <= maxY; y++) for (int x = minX; x <= maxX; x++)
             {
                 var c = new Cell(x, y); var rect = CellRect(c);
-                if (!boardRect.Overlaps(rect)) continue;
+                var visible = ClipCell(boardRect, rect);
+                if (visible.width <= 0 || visible.height <= 0) continue;
                 Color fill = new Color(0.22f, 0.29f, 0.36f);
                 if (preview != null && preview.BlastCorner.HasValue)
                 {
@@ -205,17 +217,20 @@ namespace FiveInARow
                 if (selected.HasValue && selected.Value.Equals(c))
                     fill = game.InvalidReason(c) == null ? new Color(0.22f, 0.48f, 0.32f) : new Color(0.55f, 0.20f, 0.19f);
                 if (c.Equals(game.LastMove) && game.Ply > 0) fill = new Color(0.43f, 0.39f, 0.24f);
-                GUI.color = fill; GUI.DrawTexture(rect, white);
+                GUI.color = fill; GUI.DrawTexture(visible, white);
                 if (game.Board.TryGetValue(c, out var owner))
                 {
                     GUI.color = owner == Mark.X ? new Color(0.48f, 0.84f, 1f) : new Color(1f, 0.68f, 0.45f);
-                    GUI.Label(rect, owner == Mark.X ? "X" : "O", mark);
+                    GUI.Label(new Rect(rect.x - boardRect.x, rect.y - boardRect.y, rect.width, rect.height),
+                        owner == Mark.X ? "X" : "O", mark);
                 }
             }
             GUI.color = new Color(0.64f, 0.47f, 0.27f);
             float groundY = CellRect(new Cell(0, 0)).yMax + 1;
             if (groundY < boardRect.yMax && groundY > boardRect.yMin)
-                GUI.DrawTexture(new Rect(boardRect.xMin, groundY, boardRect.width, 4), white);
+                GUI.DrawTexture(new Rect(0, groundY - boardRect.yMin, boardRect.width,
+                    Mathf.Min(4, boardRect.yMax - groundY)), white);
+            GUI.EndGroup();
             GUI.color = Color.white;
             float baseY = h - footer + 5;
             GUI.Label(new Rect(14, baseY, w - 28, mobile ? 36 : 28), notice, small);
