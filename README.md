@@ -14,6 +14,8 @@ unity-editor -batchmode -nographics -quit -projectPath "$PWD" -buildTarget WebGL
 unity-webgl-preview Builds/WebGL artifacts/preview
 ```
 
+Для ручного запуска распакованного ZIP: `python3 serve-webgl.py <каталог с index.html> --port 8000`, затем открыть `http://127.0.0.1:8000/`. Сервер передаёт `Content-Encoding: gzip` для сжатых ресурсов Unity.
+
 ## Проверки
 
 ```bash
