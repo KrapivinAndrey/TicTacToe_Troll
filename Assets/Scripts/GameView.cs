@@ -11,12 +11,13 @@ namespace FiveInARow
         [SerializeField] private GameRules rules = new GameRules();
         private GameState game;
         private bool started, rulesOpen, botThinking;
-        private Cell? selected;
+        private readonly BoardGesture gesture = new BoardGesture();
         private string notice = "";
         private float centerX, centerY = 2, zoom = 1;
         private Vector2 pressPoint;
         private bool dragging;
         private bool pressedBoard;
+        private bool suppressMouseUntilRelease;
         private int cachedWidth, cachedHeight;
         private GUIStyle label, small, button, title, mark;
         private Texture2D white;
@@ -45,8 +46,8 @@ namespace FiveInARow
         {
             game = new GameState(null, Mark.X, 0,
                 PlayerPrefs.GetInt("fall_open", 0) == 1, PlayerPrefs.GetInt("blast_open", 0) == 1, rules);
-            selected = null; centerX = 0; centerY = 2; zoom = 1;
-            notice = "Выберите клетку, затем подтвердите ход";
+            gesture.Cancel(); centerX = 0; centerY = 2; zoom = 1;
+            notice = "Удерживайте допустимую клетку и отпустите, чтобы сделать ход";
             botThinking = false;
         }
 
@@ -59,12 +60,17 @@ namespace FiveInARow
             cellSize = Mathf.Clamp(Mathf.RoundToInt((Screen.width < 600 ? 38 : 46) * zoom), 26, 90);
             if (Input.touchCount >= 2)
             {
+                gesture.Cancel();
+                pressedBoard = false;
+                suppressMouseUntilRelease = true;
                 var a = Input.GetTouch(0); var b = Input.GetTouch(1);
                 var oldA = a.position - a.deltaPosition; var oldB = b.position - b.deltaPosition;
                 zoom = Mathf.Clamp(zoom * (Vector2.Distance(a.position, b.position) /
                     Mathf.Max(1, Vector2.Distance(oldA, oldB))), 0.7f, 1.8f);
                 return;
             }
+            if (suppressMouseUntilRelease && Input.touchCount == 0 && !Input.GetMouseButton(0))
+                suppressMouseUntilRelease = false;
             if (Input.mouseScrollDelta.y != 0)
                 zoom = Mathf.Clamp(zoom * (Input.mouseScrollDelta.y > 0 ? 1.1f : 0.91f), 0.7f, 1.8f);
         }
@@ -74,35 +80,36 @@ namespace FiveInARow
             if (botThinking || game.Turn != Mark.X || game.Outcome != Outcome.Playing) return;
             var evt = Event.current;
             var point = evt.mousePosition;
+            if (suppressMouseUntilRelease) return;
             if (evt.type == EventType.MouseDown && evt.button == 0 && boardRect.Contains(point))
             {
                 pressPoint = point;
-                dragging = false;
                 pressedBoard = true;
+                var cell = ScreenToCell(point);
+                var invalid = game.InvalidReason(cell);
+                gesture.Press(point, cell, invalid == null);
+                notice = invalid ?? "Отпустите, чтобы сделать ход";
                 evt.Use();
             }
             else if (evt.type == EventType.MouseDrag && pressedBoard)
             {
                 var delta = point - pressPoint;
-                if (delta.magnitude > 9) dragging = true;
-                if (dragging)
+                gesture.Drag(point);
+                if (gesture.IsDragging)
                 {
                     centerX -= delta.x / cellSize;
                     centerY += delta.y / cellSize;
                     centerY = Mathf.Max(0, centerY);
                     pressPoint = point;
+                    notice = "Поле перемещено";
                 }
                 evt.Use();
             }
             else if (evt.type == EventType.MouseUp && pressedBoard)
             {
                 pressedBoard = false;
-                if (!dragging && boardRect.Contains(point))
-                {
-                    var cell = ScreenToCell(point);
-                    selected = cell;
-                    notice = game.InvalidReason(cell) ?? $"X в {cell}: нажмите «Подтвердить»";
-                }
+                var commit = gesture.Release(point, boardRect.Contains(point));
+                if (commit.HasValue) Commit(commit.Value);
                 evt.Use();
             }
         }
@@ -168,12 +175,9 @@ namespace FiveInARow
             if (GUI.Button(new Rect(margin, 14, 110, 42), "Назад", button)) rulesOpen = false;
             GUI.Label(new Rect(margin, 65, Screen.width - 2 * margin, 48), "Лист правил", title);
             var body = "Цель: пять X подряд по горизонтали, вертикали или диагонали.\n\n" +
-                $"Земля: y = 0. Первый ход: x −{rules.StartHalfWidth}..{rules.StartHalfWidth}, y 0..{rules.StartMaxHeight}. Дальше: расстояние до любого знака не больше {rules.MoveReach} по x и y.\n\n" +
-                (game.FallUnlocked ? "ПАДЕНИЕ ОТКРЫТО: горизонтальная четвёрка опускается до земли или опоры.\n\n" :
-                    "ПАДЕНИЕ — закрыто. Замкните X в горизонтальную четвёрку.\n\n") +
-                (game.BlastUnlocked ? $"ВЗРЫВ ОТКРЫТ: квадрат 2×2 удаляет оба цвета в пределах {rules.ExplosionRadius} клеток от квадрата.\n\n" :
-                    "ВЗРЫВ — закрыт. Замкните X в квадрат 2×2.\n\n") +
-                "Порядок: постановка → победа → открытия → Падение → Взрыв → победа → следующий ход. Открытия сохраняются.";
+                "Удерживайте свободную клетку и отпустите, чтобы поставить X. Тяните поле для перемещения; колесо мыши или два пальца меняют масштаб.\n\n" +
+                "Падение опускает горизонтальную четвёрку до земли или ближайшей опоры.\n\n" +
+                "Взрыв удаляет знаки вокруг квадрата 2×2.";
             GUI.Label(new Rect(margin, 120, Screen.width - 2 * margin, Screen.height - 135), body, small);
         }
         private void DrawGame()
@@ -196,8 +200,9 @@ namespace FiveInARow
             int maxX = Mathf.CeilToInt(centerX + boardRect.width / cellSize / 2f) + 1;
             int minY = Mathf.Max(0, Mathf.FloorToInt(centerY - boardRect.height / cellSize / 2f) - 1);
             int maxY = Mathf.CeilToInt(centerY + boardRect.height / cellSize / 2f) + 1;
+            var selected = gesture.Highlight;
             MoveResult preview = null;
-            if (selected.HasValue && game.InvalidReason(selected.Value) == null && !botThinking)
+            if (selected.HasValue && !botThinking)
                 preview = game.Copy().TryMove(selected.Value);
             for (int y = minY; y <= maxY; y++) for (int x = minX; x <= maxX; x++)
             {
@@ -215,7 +220,7 @@ namespace FiveInARow
                 if (preview != null && preview.FallTo != null && preview.FallTo.Contains(c))
                     fill = new Color(0.48f, 0.40f, 0.20f);
                 if (selected.HasValue && selected.Value.Equals(c))
-                    fill = game.InvalidReason(c) == null ? new Color(0.22f, 0.48f, 0.32f) : new Color(0.55f, 0.20f, 0.19f);
+                    fill = new Color(0.22f, 0.48f, 0.32f);
                 if (c.Equals(game.LastMove) && game.Ply > 0) fill = new Color(0.43f, 0.39f, 0.24f);
                 GUI.color = fill; GUI.DrawTexture(visible, white);
                 if (game.Board.TryGetValue(c, out var owner))
@@ -235,17 +240,11 @@ namespace FiveInARow
             float baseY = h - footer + 5;
             GUI.Label(new Rect(14, baseY, w - 28, mobile ? 36 : 28), notice, small);
             float rowY = baseY + (mobile ? 38 : 31);
-            float gap = 8, bw = (w - 28 - 2 * gap) / 3;
+            float gap = 8, bw = (w - 28 - gap) / 2;
             if (GUI.Button(new Rect(14, rowY, bw, 48), "К игре", button))
             { centerX = game.Ply > 0 ? game.LastMove.X : 0; centerY = Mathf.Max(2, game.LastMove.Y); }
-            if (GUI.Button(new Rect(14 + bw + gap, rowY, bw, 48), game.Outcome == Outcome.Playing ? "Отмена" : "Снова", button))
-            { if (game.Outcome == Outcome.Playing) { selected = null; notice = "Выбор снят"; } else NewGame(); }
-            if (GUI.Button(new Rect(14 + (bw + gap) * 2, rowY, bw, 48),
-                game.Outcome == Outcome.Playing ? (mobile ? "Поставить" : "Подтвердить") : "Снова", button))
-            {
-                if (game.Outcome != Outcome.Playing) NewGame();
-                else if (selected.HasValue && !botThinking && game.Turn == Mark.X) Commit(selected.Value);
-            }
+            if (game.Outcome != Outcome.Playing &&
+                GUI.Button(new Rect(14 + bw + gap, rowY, bw, 48), "Снова", button)) NewGame();
             if (mobile) GUI.Label(new Rect(14, h - 43, w - 28, 38), "Тяните поле · два пальца: масштаб", small);
         }
         private string OutcomeText() => game.Outcome == Outcome.XWins ? "Победа!" :
@@ -253,8 +252,7 @@ namespace FiveInARow
         private void Commit(Cell at)
         {
             var result = game.TryMove(at);
-            notice = result.Accepted ? $"X в {at}" : result.Message;
-            selected = null;
+            notice = result.Accepted ? "Ход X выполнен" : result.Message;
             if (!result.Accepted) return;
             ApplyResult(result);
             if (game.Outcome == Outcome.Playing) StartCoroutine(BotTurn());
@@ -296,7 +294,7 @@ namespace FiveInARow
             if (n > 0 && game.Outcome == Outcome.Playing)
             {
                 var result = game.TryMove(best);
-                notice = $"O в {best}";
+                notice = "Ход хранителя выполнен";
                 ApplyResult(result);
             }
             botThinking = false;
