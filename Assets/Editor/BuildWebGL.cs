@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
@@ -34,6 +35,24 @@ public static class BuildWebGL
         });
         if (report.summary.result != BuildResult.Succeeded)
             throw new Exception($"WebGL build failed: {report.summary.totalErrors} errors");
+        ApplyResponsiveLayout(output);
         Debug.Log($"WEBGL_BUILD_OK {report.summary.totalSize} bytes {report.summary.totalTime}");
+    }
+
+    private static void ApplyResponsiveLayout(string output)
+    {
+        var indexPath = Path.Combine(output, "index.html");
+        var cssPath = Path.Combine(output, "TemplateData/style.css");
+        var index = File.ReadAllText(indexPath);
+        const string head = "<head>";
+        if (!index.Contains(head)) throw new Exception("WebGL template has no head element");
+        index = index.Replace(head, head + "\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">");
+        File.WriteAllText(indexPath, index);
+        File.AppendAllText(cssPath, "\n/* Keep Unity's game coordinates equal to the visible browser viewport. */\n" +
+            "html, body { width: 100%; height: 100%; overflow: hidden; }\n" +
+            "#unity-container { position: fixed !important; inset: 0 !important; " +
+            "transform: none !important; width: 100% !important; height: 100dvh !important; }\n" +
+            "#unity-canvas { display: block; width: 100% !important; height: 100% !important; }\n" +
+            "#unity-footer { display: none; }\n");
     }
 }

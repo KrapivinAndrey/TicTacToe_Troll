@@ -10,6 +10,8 @@ unity-editor -batchmode -nographics -quit -projectPath "$PWD" -buildTarget WebGL
 
 Результат: `Builds/WebGL`. Вызов проверяет `BuildReport.summary.result` и завершает процесс ошибкой при неуспехе. Для запуска локального браузерного просмотра:
 
+После сборки метод добавляет viewport meta и адаптивные правила canvas в штатный WebGL-шаблон. Это позволяет игре занять весь экран браузера при настольном и мобильном User-Agent. Проверка готового HTML/CSS: `python3 scripts/test_webgl_layout.py Builds/WebGL`.
+
 ```bash
 unity-webgl-preview Builds/WebGL artifacts/preview
 ```
